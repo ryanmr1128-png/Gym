@@ -452,6 +452,22 @@
             renderActiveWorkout();
         }
 
+        // Finds the most recent logged sets for a given exercise, so the current
+        // session can show "last time" hints for progressive overload tracking.
+        // workoutLogs is stored newest-first (saveCurrentWorkout uses unshift), so the
+        // first matching lifting log we find is the most recent one.
+        function getLastSessionSets(exerciseName) {
+            for (const log of workoutLogs) {
+                if (log.type === 'lifting') {
+                    const match = log.exercises.find(ex => ex.name === exerciseName);
+                    if (match && match.sets && match.sets.length > 0) {
+                        return match.sets;
+                    }
+                }
+            }
+            return null;
+        }
+
         // WORKOUT BUILDER
         function renderActiveWorkout() {
             const dayName = TRAINING_DAYS_LIST[currentDayIndex];
@@ -515,14 +531,25 @@
                 } else if (workout.type === 'lifting') {
                     let setsRows = '';
                     const setNum = ex.sets;
+                    const lastSets = getLastSessionSets(ex.name);
 
                     for (let s = 1; s <= setNum; s++) {
+                        const prev = lastSets ? lastSets.find(ps => ps.setNum === s) : null;
+                        const prevAttrs = prev ? `data-prev-weight="${prev.weight}" data-prev-reps="${prev.reps}"` : '';
+                        const prevHint = prev
+                            ? `<div class="col-span-3 flex items-center justify-center gap-2 text-[10px] text-slate-500 text-center -mt-0.5 pb-1">
+                                   <span>Last time: <span class="text-slate-400 font-semibold">${prev.weight} lbs × ${prev.reps} reps</span></span>
+                                   <span class="overload-indicator font-bold"></span>
+                               </div>`
+                            : '';
+
                         setsRows += `
-                            <div class="grid grid-cols-3 gap-2 items-center text-xs py-1.5 border-t border-slate-800" data-set-num="${s}">
+                            <div class="grid grid-cols-3 gap-2 items-center text-xs pt-1.5 border-t border-slate-800" data-set-num="${s}" ${prevAttrs}>
                                 <span class="font-bold text-slate-400 text-center">Set ${s}</span>
                                 <input type="number" inputmode="decimal" placeholder="Weight" class="set-weight-input w-full bg-slate-950 border border-slate-700 rounded-md py-1.5 px-2 text-center text-white focus:outline-none focus:border-accent font-semibold" step="any">
                                 <input type="number" inputmode="numeric" placeholder="Reps" class="set-reps-input w-full bg-slate-950 border border-slate-700 rounded-md py-1.5 px-2 text-center text-white focus:outline-none focus:border-accent font-semibold">
                             </div>
+                            ${prevHint}
                         `;
                     }
 
@@ -548,6 +575,51 @@
                 }
 
                 exercisesListContainer.innerHTML += cardHtml;
+            });
+
+            attachOverloadListeners();
+        }
+
+        // Wires up live "beat last time?" indicators next to each set's "Last time" hint.
+        // Only rows with previous-session data attached carry the comparison markers.
+        function attachOverloadListeners() {
+            document.querySelectorAll('[data-set-num][data-prev-weight]').forEach(row => {
+                const prevWeight = parseFloat(row.getAttribute('data-prev-weight'));
+                const prevReps = parseFloat(row.getAttribute('data-prev-reps'));
+                const weightInput = row.querySelector('.set-weight-input');
+                const repsInput = row.querySelector('.set-reps-input');
+                const hintRow = row.nextElementSibling;
+                const indicator = hintRow ? hintRow.querySelector('.overload-indicator') : null;
+                if (!weightInput || !repsInput || !indicator) return;
+
+                function updateIndicator() {
+                    const w = parseFloat(weightInput.value);
+                    const r = parseFloat(repsInput.value);
+
+                    if (isNaN(w) || isNaN(r)) {
+                        indicator.textContent = '';
+                        indicator.className = 'overload-indicator font-bold';
+                        return;
+                    }
+
+                    // Compare total volume (weight x reps) against last time's volume for this set
+                    const currentVolume = w * r;
+                    const previousVolume = prevWeight * prevReps;
+
+                    if (currentVolume > previousVolume) {
+                        indicator.textContent = '▲ Progressing';
+                        indicator.className = 'overload-indicator font-bold text-emerald-400';
+                    } else if (currentVolume === previousVolume) {
+                        indicator.textContent = '– Matched';
+                        indicator.className = 'overload-indicator font-bold text-slate-400';
+                    } else {
+                        indicator.textContent = '▼ Below last time';
+                        indicator.className = 'overload-indicator font-bold text-red-400';
+                    }
+                }
+
+                weightInput.addEventListener('input', updateIndicator);
+                repsInput.addEventListener('input', updateIndicator);
             });
         }
 
